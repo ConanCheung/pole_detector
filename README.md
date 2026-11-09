@@ -1,0 +1,82 @@
+# pole_detector
+
+ROS 1 (Noetic) node that detects a **76 mm-diameter vertical lighting column** from a
+RealSense D435i depth stream and publishes its pose. It is the perception component of
+an FYP quadrotor: the published pose is consumed downstream by the flight controller.
+
+## What it does
+
+Per depth frame the node:
+
+1. Reconstructs a camera-frame point cloud from `/camera/depth/image_rect_raw` +
+   `/camera/depth/camera_info` (`image_geometry.PinholeCameraModel`).
+2. Crops by depth range, subsamples, and caps the point count.
+3. Estimates surface normals via k-NN covariance PCA (`scipy.spatial.cKDTree`).
+4. Fits a **known-radius (38 mm) cylinder** with RANSAC → pole axis + a point on the axis.
+5. Refits the axis (normal PCA) and center (least-squares circle) on the inliers for a
+   low-noise estimate.
+6. Publishes `geometry_msgs/PoseStamped` on `/pole/pose` and an RViz `Marker` on
+   `/pole/marker` (optional debug `/pole/cloud`).
+
+Pose is emitted in the **camera depth optical frame**; conversion to body/NED for the
+flight controller is a later step.
+
+## Requirements
+
+- ROS 1 Noetic (target platform: Jetson Xavier NX)
+- Python 3 with `rospy`, `numpy`, `scipy`, `cv_bridge`, `image_geometry`
+- `realsense2_camera`
+
+## Build & run
+
+```bash
+source /opt/ros/noetic/setup.bash
+cd ~/catkin_ws && catkin_make && source devel/setup.bash
+roslaunch pole_detector pole_detector.launch   # starts realsense2_camera + the node
+rostopic echo /pole/pose                        # pole pose in the camera depth optical frame
+```
+
+The `catkin_ws/src/pole_detector/` folder can be copied/symlinked into the Jetson's
+`~/catkin_ws/src/` unchanged.
+
+## Topics
+
+| Topic                          | Type                        | Direction   | Description                              |
+| ------------------------------ | --------------------------- | ----------- | ---------------------------------------- |
+| `/camera/depth/image_rect_raw` | `sensor_msgs/Image`         | subscribed  | 16-bit depth in mm                       |
+| `/camera/depth/camera_info`    | `sensor_msgs/CameraInfo`    | subscribed  | camera intrinsics (latched)              |
+| `/pole/pose`                   | `geometry_msgs/PoseStamped` | published   | detected pole pose                       |
+| `/pole/marker`                 | `visualization_msgs/Marker` | published   | RViz cylinder marker                     |
+| `/pole/cloud`                  | `sensor_msgs/PointCloud2`   | published   | filtered point cloud (optional, debug)   |
+
+## Parameters
+
+Configured in `config/params.yaml` (loaded via `<rosparam>` in the launch file).
+
+| Parameter           | Default | Description                                        |
+| ------------------- | ------- | -------------------------------------------------- |
+| `radius`            | `0.038` | pole radius in meters (76 mm diameter)             |
+| `depth_min`         | `0.5`   | near depth crop, meters                            |
+| `depth_max`         | `3.5`   | far depth crop, meters                             |
+| `depth_scale`       | `0.001` | depth units → meters (D435i publishes mm)          |
+| `subsample_stride`  | `2`     | take every Nth pixel along each axis               |
+| `max_points`        | `50000` | cap on point count (random subsample if exceeded)  |
+| `normal_k`          | `20`    | k-NN neighborhood size for normal estimation       |
+| `ransac_iterations` | `200`   | RANSAC attempts per depth frame                    |
+| `inlier_tolerance`  | `0.005` | meters; radial inlier band around the known radius |
+| `min_inliers`       | `200`   | minimum inliers required to accept a cylinder fit  |
+| `pole_height`       | `1.0`   | meters; marker visualization height along the axis |
+| `publish_cloud`     | `false` | also republish the filtered point cloud (debug)    |
+
+## Testing
+
+The pure geometry code lives in `scripts/pole_geometry.py` (no ROS dependency) so it can
+be unit-tested off-robot with plain numpy/scipy/pytest:
+
+```bash
+python -m pytest catkin_ws/src/pole_detector/test
+```
+
+## License
+
+[MIT](LICENSE)
