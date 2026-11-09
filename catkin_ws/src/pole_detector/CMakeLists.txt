@@ -9,9 +9,11 @@ catkin_package()
 ## Install
 ###########
 
-# Python node script -> package bin directory (rosrun pole_detector pole_detector_node.py)
+# Python node script + geometry module -> package bin directory
+# (rosrun pole_detector pole_detector_node.py; the node imports pole_geometry)
 install(PROGRAMS
   scripts/pole_detector_node.py
+  scripts/pole_geometry.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 

@@ -7,3 +7,4 @@ catkin_ws/.catkin_tools/
 # Python
 __pycache__/
 *.py[cod]
+.pytest_cache/

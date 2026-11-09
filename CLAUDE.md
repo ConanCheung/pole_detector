@@ -36,6 +36,15 @@ rostopic echo /pole/pose                        # pole pose in the camera depth 
 The `catkin_ws/src/pole_detector/` folder can be copied/symlinked into the Jetson's
 `~/catkin_ws/src/` unchanged.
 
+## Tests
+
+The pure geometry code lives in `scripts/pole_geometry.py` (no ROS dependency) so it can
+be unit-tested off-robot. Run with a Python that has numpy/scipy/pytest:
+
+```bash
+python -m pytest catkin_ws/src/pole_detector/test
+```
+
 ## Key context
 
 - Onboard stack is **ROS 1 Noetic / `catkin_make`**, not ROS 2 — perception must stay ROS 1 to
