@@ -6,7 +6,7 @@
     Detects the 76 mm lighting-column pole from a RealSense D435i depth stream
     and publishes its pose via known-radius RANSAC cylinder fitting.
   </description>
-  <maintainer email="TODO@example.com">Conan</maintainer>
+  <maintainer email="conan.123456.detective@gmail.com">Conan</maintainer>
   <license>MIT</license>
 
   <buildtool_depend>catkin</buildtool_depend>
