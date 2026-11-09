@@ -1,0 +1,12 @@
+<launch>
+  <!-- RealSense D435i: depth + color, depth aligned to color, point cloud enabled -->
+  <include file="$(find realsense2_camera)/launch/rs_camera.launch">
+    <arg name="align_depth" value="true"/>
+    <arg name="filters" value="pointcloud"/>
+  </include>
+
+  <!-- Pole detection node (subscribes to depth + camera info, publishes pose) -->
+  <node name="pole_detector" pkg="pole_detector" type="pole_detector_node.py" output="screen">
+    <rosparam command="load" file="$(find pole_detector)/config/params.yaml"/>
+  </node>
+</launch>
