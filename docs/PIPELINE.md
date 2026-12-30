@@ -128,9 +128,10 @@ Per depth frame (see `scripts/pole_detector_node.py`):
    centring signal (`/pole/alignment`), and a cylinder `Marker` (`/pole/marker`);
    optionally the filtered cloud (`/pole/cloud`).
 
-The vertical prior comes from `axis_prior` (camera-frame "down" `[0, 1, 0]` by default),
-which is exact only when the drone is level. It is a single mutable value so the
-flight-controller attitude/IMU can rotate it later.
+The vertical prior comes from `axis_prior` (camera-frame "down" `[0, 1, 0]` by default).
+When `imu_enabled` is true it is rotated each frame from the FC attitude
+(`/mavros/imu/data`, ENU) through the fixed body→camera mount (`camera_pitch_deg`), so the
+prior tracks the drone's real tilt; otherwise the static `axis_prior` is used.
 
 ---
 

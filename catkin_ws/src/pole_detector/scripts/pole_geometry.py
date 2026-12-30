@@ -11,6 +11,7 @@ imported and unit-tested on any machine, including off-robot development boxes.
 
 import numpy as np
 from scipy.optimize import least_squares
+from scipy.spatial.transform import Rotation
 
 
 def quaternion_aligning_z_to(v):
@@ -145,3 +146,19 @@ def fit_cylinder(points, axis, radius, tolerance, iterations, rng):
         extent = 0.0
 
     return center, count, extent
+
+
+def body_to_camera_matrix(pitch_deg):
+    """Fixed FC-body -> camera-optical rotation.
+
+    FC/body frame (ENU, MAVROS): +X forward, +Y left, +Z up.
+    Camera optical frame:        +Z forward, +X right, +Y down.
+    `pitch_deg` tilts the camera down from body-forward (positive = looking down).
+
+    Returns a 3x3 matrix mapping body vectors to camera vectors (v_cam = R @ v_body).
+    """
+    r0 = np.array([[0.0, -1.0, 0.0],
+                   [0.0, 0.0, -1.0],
+                   [1.0, 0.0, 0.0]])
+    r_pitch = Rotation.from_euler("x", np.deg2rad(pitch_deg)).as_matrix()
+    return r_pitch @ r0

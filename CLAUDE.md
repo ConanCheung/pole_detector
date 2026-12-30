@@ -53,7 +53,9 @@ python -m pytest catkin_ws/src/pole_detector/test
   references as superseded.
 - Pose is emitted in the **camera depth optical frame**; conversion to body/NED for the flight
   controller is a later step.
-- The cylinder axis is fixed to `axis_prior` (camera-frame "down" `[0,1,0]`), assuming a
-  near-level drone; it is a single value to rotate with the FC IMU/attitude later.
+- The cylinder axis is the camera-frame "down" direction. It defaults to the static
+  `axis_prior` `[0,1,0]` and, when `imu_enabled`, is rotated each frame from the FC
+  attitude (`/mavros/imu/data`, ENU) through the fixed body→camera mount
+  (`camera_pitch_deg`), so the prior tracks the drone's real tilt.
 - `/pole/alignment` (`PointStamped`) is the normalised centring error for the ~50 cm landing:
   `x = cx/cz`, `y = cy/cz`, `z = range` (drive `x → 0` to centre the pole).

@@ -6,7 +6,10 @@ depth_max: 3.5           # far depth crop, meters
 depth_scale: 0.001       # depth units -> meters (D435i depth is published in mm)
 subsample_stride: 2      # take every Nth pixel along each axis
 max_points: 50000        # cap on point count (random subsample if exceeded)
-axis_prior: [0.0, 1.0, 0.0]  # assumed vertical ("down") in camera frame; level-drone prior
+axis_prior: [0.0, 1.0, 0.0]  # static fallback vertical ("down") in camera frame
+imu_enabled: true             # rotate axis_prior from the FC IMU attitude
+imu_topic: /mavros/imu/data   # sensor_msgs/Imu (MAVROS, ENU)
+camera_pitch_deg: 0.0         # camera pitch: degrees DOWN from body-forward
 ransac_iterations: 200   # RANSAC attempts per depth frame
 inlier_tolerance: 0.005  # meters; radial inlier band around the known radius
 min_inliers: 200         # minimum inliers required to accept a cylinder fit

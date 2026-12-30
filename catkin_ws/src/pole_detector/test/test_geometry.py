@@ -16,6 +16,7 @@ from pole_geometry import (
     radial_distances,
     fit_center_on_inliers,
     fit_cylinder,
+    body_to_camera_matrix,
 )
 
 
@@ -241,3 +242,27 @@ def test_fit_cylinder_rejects_flat_ring():
 
     assert n_inliers > 400      # it does fit the circle...
     assert extent < 0.02        # ...but the extent gate rejects it
+
+
+# --------------------------------------------------------------------------- #
+# body_to_camera_matrix
+# --------------------------------------------------------------------------- #
+
+def test_body_to_camera_matrix_level_maps_axes():
+    R = body_to_camera_matrix(0.0)
+    # body forward -> camera +Z (optical axis)
+    assert np.allclose(R @ np.array([1.0, 0.0, 0.0]), [0.0, 0.0, 1.0], atol=1e-9)
+    # body down -> camera +Y (down)
+    assert np.allclose(R @ np.array([0.0, 0.0, -1.0]), [0.0, 1.0, 0.0], atol=1e-9)
+
+
+def test_body_to_camera_matrix_pitch_down():
+    # 90 deg down: camera looks straight down, so body "down" -> camera +Z.
+    R = body_to_camera_matrix(90.0)
+    assert np.allclose(R @ np.array([0.0, 0.0, -1.0]), [0.0, 0.0, 1.0], atol=1e-6)
+
+
+def test_body_to_camera_matrix_is_orthonormal():
+    for pitch in (0.0, 15.0, -20.0, 90.0):
+        R = body_to_camera_matrix(pitch)
+        assert np.allclose(R @ R.T, np.eye(3), atol=1e-9)

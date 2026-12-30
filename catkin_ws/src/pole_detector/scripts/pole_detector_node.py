@@ -28,8 +28,9 @@ Publications:
 
 import numpy as np
 import rospy
+from scipy.spatial.transform import Rotation
 
-from sensor_msgs.msg import Image, CameraInfo, PointCloud2
+from sensor_msgs.msg import Image, CameraInfo, PointCloud2, Imu
 from sensor_msgs import point_cloud2
 from geometry_msgs.msg import PoseStamped, PointStamped
 from visualization_msgs.msg import Marker
@@ -39,6 +40,7 @@ from pole_geometry import (
     quaternion_aligning_z_to,
     canonical_axis,
     fit_cylinder,
+    body_to_camera_matrix,
 )
 
 
@@ -58,6 +60,12 @@ class PoleDetectorNode:
         self.axis_prior = np.asarray(rospy.get_param("~axis_prior", [0.0, 1.0, 0.0]),
                                      dtype=float)
         self.axis_prior = self.axis_prior / np.linalg.norm(self.axis_prior)
+        # FC IMU attitude -> rotate the vertical prior to track the drone's tilt.
+        self.imu_enabled = bool(rospy.get_param("~imu_enabled", True))
+        self.imu_topic = rospy.get_param("~imu_topic", "/mavros/imu/data")
+        self.camera_pitch_deg = float(rospy.get_param("~camera_pitch_deg", 0.0))
+        self._R_body_to_camera = body_to_camera_matrix(self.camera_pitch_deg)
+        self._imu_axis = None  # axis from the IMU (None until the first message)
         self.iterations = int(rospy.get_param("~ransac_iterations", 200))
         self.tolerance = float(rospy.get_param("~inlier_tolerance", 0.005))
         self.min_inliers = int(rospy.get_param("~min_inliers", 200))
@@ -77,6 +85,8 @@ class PoleDetectorNode:
         rospy.Subscriber("/camera/depth/camera_info", CameraInfo, self.on_camera_info)
         rospy.Subscriber("/camera/depth/image_rect_raw", Image, self.on_depth,
                          queue_size=1)
+        if self.imu_enabled:
+            rospy.Subscriber(self.imu_topic, Imu, self.on_imu)
 
         # --- publishers ---
         self.pose_pub = rospy.Publisher("/pole/pose", PoseStamped, queue_size=5)
@@ -101,6 +111,17 @@ class PoleDetectorNode:
             self.cx, self.cy = msg.K[2], msg.K[5]
         self.frame_id = msg.header.frame_id
 
+    def on_imu(self, msg):
+        # Rotate world "down" (ENU: [0, 0, -1]) into the camera optical frame using
+        # the FC attitude + the fixed body->camera mount. The sign is irrelevant to
+        # the cylinder fit; only the axis line matters.
+        q = msg.orientation
+        r_body_to_world = Rotation.from_quat([q.x, q.y, q.z, q.w])
+        down_world = np.array([0.0, 0.0, -1.0])
+        down_body = r_body_to_world.inv().apply(down_world)
+        down_camera = self._R_body_to_camera @ down_body
+        self._imu_axis = down_camera / np.linalg.norm(down_camera)
+
     def on_depth(self, msg):
         if self.frame_id is None:
             rospy.logwarn_throttle(5.0, "No camera_info received yet; skipping frame")
@@ -119,9 +140,9 @@ class PoleDetectorNode:
 
         points = self._cap_points(points)
 
+        axis = self._imu_axis if self._imu_axis is not None else self.axis_prior
         center, n_inliers, extent = fit_cylinder(
-            points, self.axis_prior, self.radius, self.tolerance, self.iterations,
-            self._rng)
+            points, axis, self.radius, self.tolerance, self.iterations, self._rng)
 
         if (center is None or n_inliers < self.min_inliers
                 or extent < self.min_extent):
@@ -130,7 +151,7 @@ class PoleDetectorNode:
             self._publish_marker(action=Marker.DELETE)
             return
 
-        self._publish(msg.header.stamp, self.axis_prior, center)
+        self._publish(msg.header.stamp, axis, center)
 
         if self.cloud_pub is not None:
             self._publish_cloud(msg.header.stamp, points)
