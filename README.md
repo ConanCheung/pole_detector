@@ -9,7 +9,7 @@ an FYP quadrotor: the published pose is consumed downstream by the flight contro
 Per depth frame the node:
 
 1. Reconstructs a camera-frame point cloud from `/camera/depth/image_rect_raw` +
-   `/camera/depth/camera_info` (`image_geometry.PinholeCameraModel`).
+   `/camera/depth/camera_info` (intrinsics read directly from the `CameraInfo`).
 2. Crops by depth range, subsamples, and caps the point count.
 3. Estimates surface normals via k-NN covariance PCA (`scipy.spatial.cKDTree`).
 4. Fits a **known-radius (38 mm) cylinder** with RANSAC → pole axis + a point on the axis.
@@ -21,17 +21,66 @@ Per depth frame the node:
 Pose is emitted in the **camera depth optical frame**; conversion to body/NED for the
 flight controller is a later step.
 
+## Dataflow
+
+```text
+/camera/depth/camera_info  ── latched ──▶  PinholeCameraModel (intrinsics) + frame_id
+/camera/depth/image_rect_raw ── per frame ──▶  [pipeline below] ──▶  /pole/pose
+                                                                    /pole/marker
+                                                                    /pole/cloud (optional)
+```
+
+The depth image drives the loop. `camera_info` is latched by `realsense2_camera`, so it
+arrives once and the calibrated `PinholeCameraModel` (and its `frame_id`) is cached; the
+node skips depth frames until that model is available.
+
+Per depth frame:
+
+| Step | What happens |
+| ---- | ------------ |
+| 1. Decode | `numpy.frombuffer` decodes the 16-bit image (mm) to a float array in **meters** (`depth_scale = 0.001`); `0` mm is treated as invalid (NaN). |
+| 2. Unproject | Each valid, strided pixel is back-projected through the pinhole model into a 3D point `(x, y, z)` in the camera frame: `x = (u−cx)/fx·z`, `y = (v−cy)/fy·z`. |
+| 3. Filter | Points are cropped to `[depth_min, depth_max]`, then randomly capped to `max_points`. |
+| 4. Normals | Per-point surface normals from k-NN covariance PCA (`normal_k` neighbours), oriented toward the camera. |
+| 5. Fit | RANSAC fits a **known-radius** cylinder: two normals → candidate axis; two points → up to two candidate centres; the fit with the most inliers within `inlier_tolerance` wins. |
+| 6. Refit | Axis re-estimated from inlier-normal covariance; centre re-fit by least-squares circle fitting on inliers. |
+| 7. Gate | If inliers `< min_inliers`, the frame is rejected (RViz marker deleted, no pose published). |
+| 8. Publish | A `PoseStamped` and an RViz cylinder `Marker` are emitted (optionally the filtered cloud too). |
+
+## Pose output & coordinate frame
+
+`/pole/pose` is a `geometry_msgs/PoseStamped` whose `header.frame_id` is the depth
+camera's **optical frame** (taken from `camera_info`, typically
+`camera_depth_optical_frame`).
+
+- **Position** — the point on the pole **axis** closest to the camera origin. Because it
+  is the closest point, the position vector is orthogonal to the axis; it encodes the
+  lateral offset *and* range to the pole (for a vertical pole this is essentially the
+  horizontal offset plus forward distance — the pole's height is not estimated).
+- **Orientation** — the unit quaternion that rotates `+Z` onto the detected pole axis.
+  The axis is canonicalised (first non-zero component made positive) so the published
+  orientation is deterministic, but this means "up" vs "down" is **not** resolved
+  against gravity/world.
+
+The pose is **relative to the camera, not absolute**: coordinates are expressed in the
+camera's optical frame at the instant of the depth frame, so the same physical pole
+yields a different pose as the drone moves. It is also a *line* estimate — the pole is
+modelled as an infinite known-radius cylinder, so only its axis (direction + offset) is
+localised; the top/base endpoints and vertical extent are not (`pole_height` only scales
+the RViz marker). Converting to an absolute body/NED pose requires composing this with
+the camera's own pose (tf / onboard odometry) — a later step in the FYP pipeline.
+
 ## Requirements
 
 - ROS 1 Noetic (target platform: Jetson Xavier NX)
-- Python 3 with `rospy`, `numpy`, `scipy`, `cv_bridge`, `image_geometry`
+- Python 3 with `rospy`, `numpy`, `scipy` (OpenCV `cv2` only for the optional visualiser)
 - `realsense2_camera`
 
 ## Build & run
 
 ```bash
 source /opt/ros/noetic/setup.bash
-cd ~/catkin_ws && catkin_make && source devel/setup.bash
+cd ~/catkin_ws && catkin_make install && source install/setup.bash
 roslaunch pole_detector pole_detector.launch   # starts realsense2_camera + the node
 rostopic echo /pole/pose                        # pole pose in the camera depth optical frame
 ```
@@ -76,6 +125,21 @@ be unit-tested off-robot with plain numpy/scipy/pytest:
 ```bash
 python -m pytest catkin_ws/src/pole_detector/test
 ```
+
+## Visualisation
+
+A standalone viewer (`scripts/view_pole.py`) renders the depth stream as a colour-mapped
+image and overlays the detected pole axis (projected from `/pole/pose`). It uses OpenCV
+(`cv2`) only for display — the detector node itself does not depend on OpenCV.
+
+```bash
+source ~/catkin_ws/install/setup.bash
+python3 catkin_ws/src/pole_detector/scripts/view_pole.py             # live window
+python3 catkin_ws/src/pole_detector/scripts/view_pole.py --save DIR  # headless: save PNGs
+```
+
+See [docs/PIPELINE.md](docs/PIPELINE.md) for the build-process details, the rationale for
+the OpenCV removal, and the full pipeline / expected-output reference.
 
 ## License
 
