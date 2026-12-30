@@ -8,3 +8,7 @@ catkin_ws/.catkin_tools/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.venv/
+
+# Debug / visualization output
+pole_frames/
