@@ -28,7 +28,6 @@ Publications:
 
 import numpy as np
 import rospy
-from scipy.spatial.transform import Rotation
 
 from sensor_msgs.msg import Image, CameraInfo, PointCloud2, Imu
 from sensor_msgs import point_cloud2
@@ -41,6 +40,7 @@ from pole_geometry import (
     canonical_axis,
     fit_cylinder,
     body_to_camera_matrix,
+    rotate_vector,
 )
 
 
@@ -116,9 +116,10 @@ class PoleDetectorNode:
         # the FC attitude + the fixed body->camera mount. The sign is irrelevant to
         # the cylinder fit; only the axis line matters.
         q = msg.orientation
-        r_body_to_world = Rotation.from_quat([q.x, q.y, q.z, q.w])
+        # Apply the inverse body->world quaternion (its conjugate) to world-down:
+        #   down_body = R_body_to_world^-1 . down_world
         down_world = np.array([0.0, 0.0, -1.0])
-        down_body = r_body_to_world.inv().apply(down_world)
+        down_body = rotate_vector([-q.x, -q.y, -q.z, q.w], down_world)
         down_camera = self._R_body_to_camera @ down_body
         self._imu_axis = down_camera / np.linalg.norm(down_camera)
 

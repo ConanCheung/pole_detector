@@ -17,6 +17,7 @@ from pole_geometry import (
     fit_center_on_inliers,
     fit_cylinder,
     body_to_camera_matrix,
+    rotate_vector,
 )
 
 
@@ -266,3 +267,17 @@ def test_body_to_camera_matrix_is_orthonormal():
     for pitch in (0.0, 15.0, -20.0, 90.0):
         R = body_to_camera_matrix(pitch)
         assert np.allclose(R @ R.T, np.eye(3), atol=1e-9)
+
+
+def test_rotate_vector_rotates_z_to_v():
+    v = np.array([0.0, 1.0, 0.0])
+    q = quaternion_aligning_z_to(v)
+    assert np.allclose(rotate_vector(q, np.array([0.0, 0.0, 1.0])), v, atol=1e-9)
+
+
+def test_rotate_vector_conjugate_is_inverse():
+    v = np.array([0.3, -0.5, 0.8])
+    v = v / np.linalg.norm(v)
+    q = quaternion_aligning_z_to(v)
+    conj = np.array([-q[0], -q[1], -q[2], q[3]])
+    assert np.allclose(rotate_vector(conj, v), [0.0, 0.0, 1.0], atol=1e-9)

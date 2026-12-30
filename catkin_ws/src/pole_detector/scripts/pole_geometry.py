@@ -11,7 +11,6 @@ imported and unit-tested on any machine, including off-robot development boxes.
 
 import numpy as np
 from scipy.optimize import least_squares
-from scipy.spatial.transform import Rotation
 
 
 def quaternion_aligning_z_to(v):
@@ -26,6 +25,14 @@ def quaternion_aligning_z_to(v):
     axis = np.cross(z, v)
     q = np.array([axis[0], axis[1], axis[2], 1.0 + dot])
     return q / np.linalg.norm(q)
+
+
+def rotate_vector(q, v):
+    """Rotate vector `v` by the unit quaternion `q = (x, y, z, w)`."""
+    q = np.asarray(q, dtype=float)
+    q = q / np.linalg.norm(q)
+    u, w = q[:3], q[3]
+    return v + 2.0 * np.cross(u, np.cross(u, v) + w * v)
 
 
 def canonical_axis(axis):
@@ -160,5 +167,9 @@ def body_to_camera_matrix(pitch_deg):
     r0 = np.array([[0.0, -1.0, 0.0],
                    [0.0, 0.0, -1.0],
                    [1.0, 0.0, 0.0]])
-    r_pitch = Rotation.from_euler("x", np.deg2rad(pitch_deg)).as_matrix()
+    c = np.cos(np.deg2rad(pitch_deg))
+    s = np.sin(np.deg2rad(pitch_deg))
+    r_pitch = np.array([[1.0, 0.0, 0.0],
+                        [0.0, c, -s],
+                        [0.0, s, c]])
     return r_pitch @ r0
