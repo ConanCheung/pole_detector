@@ -34,8 +34,6 @@ from sensor_msgs import point_cloud2
 from geometry_msgs.msg import PoseStamped
 from visualization_msgs.msg import Marker
 from std_msgs.msg import Header
-from cv_bridge import CvBridge
-from image_geometry import PinholeCameraModel
 from scipy.spatial import cKDTree
 
 from pole_geometry import (
@@ -65,8 +63,7 @@ class PoleDetectorNode:
         self.pole_height = float(rospy.get_param("~pole_height", 1.0))
         self.publish_cloud = bool(rospy.get_param("~publish_cloud", False))
 
-        self.bridge = CvBridge()
-        self.camera_model = PinholeCameraModel()
+        self.fx = self.fy = self.cx = self.cy = None
         self.frame_id = None
         self._rng = np.random.default_rng()
 
@@ -91,7 +88,14 @@ class PoleDetectorNode:
     # -- callbacks ---------------------------------------------------------- #
 
     def on_camera_info(self, msg):
-        self.camera_model.fromCameraInfo(msg)
+        # Read intrinsics directly from CameraInfo (rectified projection P if
+        # available, else raw K). Avoids the image_geometry/OpenCV dependency.
+        if len(msg.P) == 12 and not all(v == 0 for v in msg.P):
+            self.fx, self.fy = msg.P[0], msg.P[5]
+            self.cx, self.cy = msg.P[2], msg.P[6]
+        else:
+            self.fx, self.fy = msg.K[0], msg.K[4]
+            self.cx, self.cy = msg.K[2], msg.K[5]
         self.frame_id = msg.header.frame_id
 
     def on_depth(self, msg):
@@ -130,21 +134,24 @@ class PoleDetectorNode:
     # -- pipeline helpers --------------------------------------------------- #
 
     def _depth_to_array(self, msg):
-        try:
-            img = self.bridge.imgmsg_to_cv2(msg, desired_encoding="passthrough")
-        except Exception as e:  # noqa: BLE001
-            rospy.logerr_throttle(5.0, "cv_bridge conversion failed: %s", e)
+        # Convert a 16-bit mono depth image directly to numpy, no cv_bridge.
+        if msg.encoding in ("mono16", "16UC1"):
+            dtype, bpp = np.uint16, 2
+        elif msg.encoding in ("32FC1",):
+            dtype, bpp = np.float32, 4
+        else:
+            rospy.logerr_throttle(5.0, "Unsupported depth encoding: %s", msg.encoding)
             return None
-        arr = np.asarray(img, dtype=np.float32)
-        if arr.ndim == 3:
-            arr = arr[..., 0]
+        step = msg.step if msg.step else msg.width * bpp
+        arr = np.frombuffer(msg.data, dtype=dtype).reshape(msg.height, step // bpp)[:, :msg.width]
+        arr = arr.astype(np.float32)
         arr[arr == 0] = np.nan  # 0 mm = invalid depth
         return arr * self.depth_scale
 
     def _depth_to_points(self, depth):
         h, w = depth.shape
-        fx, fy = self.camera_model.fx(), self.camera_model.fy()
-        cx, cy = self.camera_model.cx(), self.camera_model.cy()
+        fx, fy = self.fx, self.fy
+        cx, cy = self.cx, self.cy
 
         v, u = np.mgrid[0:h:self.stride, 0:w:self.stride]
         z = depth[v, u]
