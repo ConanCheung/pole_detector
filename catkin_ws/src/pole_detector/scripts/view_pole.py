@@ -121,6 +121,9 @@ class PoleViewer:
         if self.fx is not None and self.pole_pose is not None:
             self._draw_pole(vis)
 
+        if self.fx is not None:
+            self._draw_center_crosshair(vis)
+
         self._draw_status(vis)
 
         if self.save_dir is not None:
@@ -183,6 +186,14 @@ class PoleViewer:
             p = self.pole_pose.position
             cv2.putText(vis, "xyz %.2f  %.2f  %.2f m" % (p.x, p.y, p.z),
                         (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 1)
+
+    def _draw_center_crosshair(self, vis):
+        # Optical centre (u=cx, v=cy): the pole is "centred" when its axis sits here.
+        cx, cy = int(round(self.cx)), int(round(self.cy))
+        h, w = vis.shape[:2]
+        if 0 <= cx < w and 0 <= cy < h:
+            cv2.drawMarker(vis, (cx, cy), (255, 255, 255),
+                           cv2.MARKER_CROSS, 20, 1)
 
 
 def main():

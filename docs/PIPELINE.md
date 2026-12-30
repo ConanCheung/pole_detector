@@ -115,22 +115,22 @@ Per depth frame (see `scripts/pole_detector_node.py`):
 
 3. **Filter** — points outside `[depth_min, depth_max]` are dropped; if more than
    `max_points` remain they are randomly subsampled.
-4. **Normals** — per-point surface normals from k-NN covariance PCA (`cKDTree`,
-   `normal_k` neighbours). The smallest eigenvector of each local covariance is the
-   surface normal, oriented toward the camera.
-5. **RANSAC fit (known radius)** — `fit_known_radius_cylinder`:
-   - two sampled surface normals → candidate axis via their cross product;
-   - two sampled surface points, projected into the plane perpendicular to that axis →
-     up to two candidate centres (`circle_center_candidates`), each at distance `radius`
-     from both points;
-   - the axis/centre pair with the most points whose radial distance
-     `‖(p − centre) × axis‖` is within `inlier_tolerance` of `radius` wins.
-6. **Refit** — on the inliers: axis = smallest eigenvector of the normal covariance matrix;
-   centre = least-squares circle fit (`fit_center_on_inliers`). This gives a low-noise
-   final estimate.
-7. **Gate** — if inliers `< min_inliers`, the frame is rejected (marker deleted, no pose).
-8. **Publish** — the axis/centre become a `PoseStamped` (`/pole/pose`) and a cylinder
-   `Marker` (`/pole/marker`); optionally the filtered cloud (`/pole/cloud`).
+4. **Fit (fixed axis, known radius)** — `fit_cylinder` with the axis fixed to
+   `axis_prior` (the assumed vertical). Only the axis *position* is estimated: a 2D
+   known-radius circle RANSAC in the plane perpendicular to the axis — two sampled points
+   → up to two circle centres (`circle_center_candidates`); the one with the most points
+   whose radial distance `‖(p − centre) × axis‖` is within `inlier_tolerance` of `radius`
+   wins, then the centre is refit on the inliers (`fit_center_on_inliers`).
+5. **Gate** — reject the frame if inliers `< min_inliers` **or** the inlier spread along
+   the axis (`extent`) `< min_extent` (this rejects flat rings/blobs that happen to fit
+   the radius). On reject the marker is deleted and no pose is published.
+6. **Publish** — the fixed axis + fitted centre become a `PoseStamped` (`/pole/pose`), a
+   centring signal (`/pole/alignment`), and a cylinder `Marker` (`/pole/marker`);
+   optionally the filtered cloud (`/pole/cloud`).
+
+The vertical prior comes from `axis_prior` (camera-frame "down" `[0, 1, 0]` by default),
+which is exact only when the drone is level. It is a single mutable value so the
+flight-controller attitude/IMU can rotate it later.
 
 ---
 
@@ -171,12 +171,20 @@ pose:
 (Here `w ≈ x ≈ 0.7071` is a ~90° rotation mapping `+Z` onto a vertical axis — a pole that
 is vertical in the camera frame. For other orientations the quaternion differs.)
 
-### 4.2 `/pole/marker` (`visualization_msgs/Marker`)
+### 4.2 `/pole/alignment` (`geometry_msgs/PointStamped`)
+
+A centring signal for the model-based controller: `x` and `y` are the normalised
+image-plane bearing of the pole centre (`x = cx/cz`, `y = cy/cz`, using the closest point
+on the axis), so `(0, 0)` means the pole is centred in the frame; `z` is the range in
+metres. `x` is the primary left/right centring error; `y ≈ 0` for a level camera + vertical
+pole. Drive `x → 0` (and `y → 0`) to align the pole to the optical axis.
+
+### 4.3 `/pole/marker` (`visualization_msgs/Marker`)
 
 A `CYLINDER` marker (ns `pole`, id `0`) with radius `2·radius`, height `pole_height`,
 orange (`r=1.0, g=0.6, b=0.0, a=1.0`), placed at the same pose. View it in RViz.
 
-### 4.3 When no pole is visible
+### 4.4 When no pole is visible
 
 - The marker is published with `action = DELETE` (it disappears in RViz).
 - No `PoseStamped` is emitted.
@@ -184,7 +192,7 @@ orange (`r=1.0, g=0.6, b=0.0, a=1.0`), placed at the same pose. View it in RViz.
   - `Too few points after filtering (N)`
   - `No pole detected (inliers=N)`
 
-### 4.4 Verifying live
+### 4.5 Verifying live
 
 ```bash
 source /opt/ros/noetic/setup.bash

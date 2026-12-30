@@ -84,17 +84,26 @@ def fit_center_on_inliers(points, axis, radius):
     return c2[0] * e1 + c2[1] * e2
 
 
-def fit_known_radius_cylinder(points, normals, radius, tolerance, iterations, rng):
+def fit_cylinder(points, axis, radius, tolerance, iterations, rng):
     """
-    RANSAC a cylinder of KNOWN radius. Returns (axis, center, n_inliers) or
-    (None, None, 0). `axis` is a unit direction vector; `center` is a point on
-    the axis (in the plane through the origin perpendicular to `axis`).
+    RANSAC a cylinder of KNOWN radius and FIXED axis direction `axis` (unit
+    vector). Only the axis *position* is estimated — a 2D known-radius circle in
+    the plane perpendicular to `axis` — which is far more robust for thin,
+    near-vertical poles than estimating the full axis from surface normals.
+
+    Returns `(center, n_inliers, extent)`:
+      - `center` is a point on the axis in the plane through the origin
+        perpendicular to `axis` (i.e. the closest point on the axis to the
+        origin);
+      - `extent` is the inlier spread along the axis in metres (a small extent
+        indicates a flat ring/blob rather than a tall pole).
+    Returns `(None, 0, 0.0)` on failure.
     """
+    axis = axis / np.linalg.norm(axis)
     n = points.shape[0]
     if n < 4:
-        return None, None, 0
+        return None, 0, 0.0
 
-    best_axis = None
     best_center = None
     best_count = 0
 
@@ -102,48 +111,37 @@ def fit_known_radius_cylinder(points, normals, radius, tolerance, iterations, rn
         i, j = rng.integers(0, n, size=2)
         if i == j:
             continue
-        # A cylinder axis is orthogonal to every surface normal, so two normals
-        # determine the axis direction (cross product).
-        axis = np.cross(normals[i], normals[j])
-        na = np.linalg.norm(axis)
-        if na < 1e-6:
-            continue  # (near-)parallel normals carry no axis information
-        axis = axis / na
-
-        p1, p2 = points[i], points[j]
-        # Project the two surface points onto the plane through the origin
-        # perpendicular to the axis.
-        q1 = p1 - np.dot(p1, axis) * axis
-        q2 = p2 - np.dot(p2, axis) * axis
+        # Project the two sampled points onto the plane through the origin that is
+        # perpendicular to the (fixed) axis; then solve for the circle centres.
+        q1 = points[i] - np.dot(points[i], axis) * axis
+        q2 = points[j] - np.dot(points[j], axis) * axis
 
         for center in circle_center_candidates(q1, q2, axis, radius):
             count = int(np.sum(np.abs(radial_distances(points, axis, center)
                                       - radius) <= tolerance))
             if count > best_count:
                 best_count = count
-                best_axis = axis
                 best_center = center
 
-    if best_axis is None:
-        return None, None, 0
+    if best_center is None:
+        return None, 0, 0.0
 
-    # ---- Refit on inliers for a low-noise final estimate ----
-    d = radial_distances(points, best_axis, best_center)
+    # Refit the centre on the inliers for a low-noise estimate.
+    d = radial_distances(points, axis, best_center)
     inl = np.abs(d - radius) <= tolerance
     if inl.sum() >= 4:
-        inlier_points = points[inl]
-        inlier_normals = normals[inl]
+        center = fit_center_on_inliers(points[inl], axis, radius)
+    else:
+        center = best_center
 
-        # Axis = direction of least normal variance (smallest eigenvector of
-        # the normal covariance matrix).
-        cov = inlier_normals.T @ inlier_normals / inlier_normals.shape[0]
-        _, eigvecs = np.linalg.eigh(cov)
-        axis = eigvecs[:, 0]
-        axis = axis / np.linalg.norm(axis)
+    # Final inlier set, count, and extent (spread along the axis).
+    d = radial_distances(points, axis, center)
+    inl = np.abs(d - radius) <= tolerance
+    count = int(inl.sum())
+    if count >= 2:
+        proj = points[inl] @ axis
+        extent = float(proj.max() - proj.min())
+    else:
+        extent = 0.0
 
-        center = fit_center_on_inliers(inlier_points, axis, radius)
-
-        count = int(np.sum(np.abs(radial_distances(points, axis, center)
-                                  - radius) <= tolerance))
-
-    return axis, center, count
+    return center, count, extent

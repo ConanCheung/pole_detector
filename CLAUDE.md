@@ -14,13 +14,14 @@ Located at `catkin_ws/src/pole_detector/`. Pure-Python (`rospy` + `numpy`/`scipy
 
 Per depth frame it:
 1. Reconstructs a camera-frame point cloud from `/camera/depth/image_rect_raw` +
-   `/camera/depth/camera_info` (`image_geometry.PinholeCameraModel`).
+   `/camera/depth/camera_info` (intrinsics read directly from the `CameraInfo`).
 2. Crops by depth range, subsamples, and caps the point count.
-3. Estimates surface normals via k-NN covariance PCA (`scipy.spatial.cKDTree`).
-4. Fits a **known-radius (38 mm) cylinder** with RANSAC → pole axis + center.
-5. Refits axis/center on the inliers for a low-noise estimate.
-6. Publishes `geometry_msgs/PoseStamped` on `/pole/pose` and an RViz `Marker` on
-   `/pole/marker` (optional debug `/pole/cloud`).
+3. Fits a **known-radius (38 mm) cylinder with a fixed vertical axis** (`fit_cylinder`):
+   a 2D circle RANSAC in the plane perpendicular to the assumed vertical (`axis_prior`),
+   recovering only the axis position (no normals, no axis tilt).
+4. Gates on inlier count and vertical inlier spread (`min_extent`) to reject false positives.
+5. Publishes `geometry_msgs/PoseStamped` on `/pole/pose`, a centring signal on
+   `/pole/alignment`, and an RViz `Marker` on `/pole/marker` (optional debug `/pole/cloud`).
 
 Tunables (radius, depth crop, RANSAC iterations/tolerance, …) live in `config/params.yaml`.
 
@@ -28,7 +29,7 @@ Tunables (radius, depth crop, RANSAC iterations/tolerance, …) live in `config/
 
 ```bash
 source /opt/ros/noetic/setup.bash
-cd ~/catkin_ws && catkin_make && source devel/setup.bash
+cd ~/catkin_ws && catkin_make install && source install/setup.bash
 roslaunch pole_detector pole_detector.launch   # starts realsense2_camera + the node
 rostopic echo /pole/pose                        # pole pose in the camera depth optical frame
 ```
@@ -52,3 +53,7 @@ python -m pytest catkin_ws/src/pole_detector/test
   references as superseded.
 - Pose is emitted in the **camera depth optical frame**; conversion to body/NED for the flight
   controller is a later step.
+- The cylinder axis is fixed to `axis_prior` (camera-frame "down" `[0,1,0]`), assuming a
+  near-level drone; it is a single value to rotate with the FC IMU/attitude later.
+- `/pole/alignment` (`PointStamped`) is the normalised centring error for the ~50 cm landing:
+  `x = cx/cz`, `y = cy/cz`, `z = range` (drive `x → 0` to centre the pole).

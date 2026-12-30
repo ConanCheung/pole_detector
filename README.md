@@ -11,12 +11,11 @@ Per depth frame the node:
 1. Reconstructs a camera-frame point cloud from `/camera/depth/image_rect_raw` +
    `/camera/depth/camera_info` (intrinsics read directly from the `CameraInfo`).
 2. Crops by depth range, subsamples, and caps the point count.
-3. Estimates surface normals via k-NN covariance PCA (`scipy.spatial.cKDTree`).
-4. Fits a **known-radius (38 mm) cylinder** with RANSAC → pole axis + a point on the axis.
-5. Refits the axis (normal PCA) and center (least-squares circle) on the inliers for a
-   low-noise estimate.
-6. Publishes `geometry_msgs/PoseStamped` on `/pole/pose` and an RViz `Marker` on
-   `/pole/marker` (optional debug `/pole/cloud`).
+3. Fits a **known-radius (38 mm) cylinder with a fixed vertical axis** (`fit_cylinder`) —
+   a 2D circle RANSAC that recovers only the axis position (no tilt, no normals).
+4. Gates the fit on inlier count and **vertical extent** (rejects false positives).
+5. Publishes `geometry_msgs/PoseStamped` on `/pole/pose`, a centring signal on
+   `/pole/alignment`, and an RViz `Marker` on `/pole/marker` (optional debug `/pole/cloud`).
 
 Pose is emitted in the **camera depth optical frame**; conversion to body/NED for the
 flight controller is a later step.
@@ -41,11 +40,9 @@ Per depth frame:
 | 1. Decode | `numpy.frombuffer` decodes the 16-bit image (mm) to a float array in **meters** (`depth_scale = 0.001`); `0` mm is treated as invalid (NaN). |
 | 2. Unproject | Each valid, strided pixel is back-projected through the pinhole model into a 3D point `(x, y, z)` in the camera frame: `x = (u−cx)/fx·z`, `y = (v−cy)/fy·z`. |
 | 3. Filter | Points are cropped to `[depth_min, depth_max]`, then randomly capped to `max_points`. |
-| 4. Normals | Per-point surface normals from k-NN covariance PCA (`normal_k` neighbours), oriented toward the camera. |
-| 5. Fit | RANSAC fits a **known-radius** cylinder: two normals → candidate axis; two points → up to two candidate centres; the fit with the most inliers within `inlier_tolerance` wins. |
-| 6. Refit | Axis re-estimated from inlier-normal covariance; centre re-fit by least-squares circle fitting on inliers. |
-| 7. Gate | If inliers `< min_inliers`, the frame is rejected (RViz marker deleted, no pose published). |
-| 8. Publish | A `PoseStamped` and an RViz cylinder `Marker` are emitted (optionally the filtered cloud too). |
+| 4. Fit | `fit_cylinder` RANSACs a **known-radius** circle with the axis **fixed** to `axis_prior` (vertical): two points → up to two centres; the most inliers within `inlier_tolerance` wins, then the centre is refit. |
+| 5. Gate | Reject if inliers `< min_inliers` **or** the inlier spread along the axis `< min_extent` (marker deleted, no pose). |
+| 6. Publish | A `PoseStamped` (`/pole/pose`), a centring signal (`/pole/alignment`), and an RViz cylinder `Marker` (`/pole/marker`) are emitted (optionally the filtered cloud). |
 
 ## Pose output & coordinate frame
 
@@ -95,6 +92,7 @@ The `catkin_ws/src/pole_detector/` folder can be copied/symlinked into the Jetso
 | `/camera/depth/image_rect_raw` | `sensor_msgs/Image`         | subscribed  | 16-bit depth in mm                       |
 | `/camera/depth/camera_info`    | `sensor_msgs/CameraInfo`    | subscribed  | camera intrinsics (latched)              |
 | `/pole/pose`                   | `geometry_msgs/PoseStamped` | published   | detected pole pose                       |
+| `/pole/alignment`              | `geometry_msgs/PointStamped`| published   | centring signal (x/y = normalised bearing, z = range) |
 | `/pole/marker`                 | `visualization_msgs/Marker` | published   | RViz cylinder marker                     |
 | `/pole/cloud`                  | `sensor_msgs/PointCloud2`   | published   | filtered point cloud (optional, debug)   |
 
@@ -105,12 +103,13 @@ Configured in `config/params.yaml` (loaded via `<rosparam>` in the launch file).
 | Parameter           | Default | Description                                        |
 | ------------------- | ------- | -------------------------------------------------- |
 | `radius`            | `0.038` | pole radius in meters (76 mm diameter)             |
-| `depth_min`         | `0.5`   | near depth crop, meters                            |
+| `depth_min`         | `0.3`   | near depth crop, meters                            |
 | `depth_max`         | `3.5`   | far depth crop, meters                             |
 | `depth_scale`       | `0.001` | depth units → meters (D435i publishes mm)          |
 | `subsample_stride`  | `2`     | take every Nth pixel along each axis               |
 | `max_points`        | `50000` | cap on point count (random subsample if exceeded)  |
-| `normal_k`          | `20`    | k-NN neighborhood size for normal estimation       |
+| `axis_prior`        | `[0,1,0]`| assumed vertical ("down") in camera frame (level-drone prior) |
+| `min_extent`        | `0.3`   | meters; min inlier spread along the axis (rejects flat rings) |
 | `ransac_iterations` | `200`   | RANSAC attempts per depth frame                    |
 | `inlier_tolerance`  | `0.005` | meters; radial inlier band around the known radius |
 | `min_inliers`       | `200`   | minimum inliers required to accept a cylinder fit  |

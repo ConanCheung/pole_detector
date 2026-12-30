@@ -31,15 +31,14 @@ import rospy
 
 from sensor_msgs.msg import Image, CameraInfo, PointCloud2
 from sensor_msgs import point_cloud2
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, PointStamped
 from visualization_msgs.msg import Marker
 from std_msgs.msg import Header
-from scipy.spatial import cKDTree
 
 from pole_geometry import (
     quaternion_aligning_z_to,
     canonical_axis,
-    fit_known_radius_cylinder,
+    fit_cylinder,
 )
 
 
@@ -56,10 +55,13 @@ class PoleDetectorNode:
         self.depth_scale = float(rospy.get_param("~depth_scale", 0.001))
         self.stride = int(rospy.get_param("~subsample_stride", 2))
         self.max_points = int(rospy.get_param("~max_points", 50000))
-        self.normal_k = int(rospy.get_param("~normal_k", 20))
+        self.axis_prior = np.asarray(rospy.get_param("~axis_prior", [0.0, 1.0, 0.0]),
+                                     dtype=float)
+        self.axis_prior = self.axis_prior / np.linalg.norm(self.axis_prior)
         self.iterations = int(rospy.get_param("~ransac_iterations", 200))
         self.tolerance = float(rospy.get_param("~inlier_tolerance", 0.005))
         self.min_inliers = int(rospy.get_param("~min_inliers", 200))
+        self.min_extent = float(rospy.get_param("~min_extent", 0.3))
         self.pole_height = float(rospy.get_param("~pole_height", 1.0))
         self.publish_cloud = bool(rospy.get_param("~publish_cloud", False))
 
@@ -78,6 +80,7 @@ class PoleDetectorNode:
 
         # --- publishers ---
         self.pose_pub = rospy.Publisher("/pole/pose", PoseStamped, queue_size=5)
+        self.align_pub = rospy.Publisher("/pole/alignment", PointStamped, queue_size=5)
         self.marker_pub = rospy.Publisher("/pole/marker", Marker, queue_size=5)
         self.cloud_pub = (rospy.Publisher("/pole/cloud", PointCloud2, queue_size=1)
                           if self.publish_cloud else None)
@@ -115,18 +118,19 @@ class PoleDetectorNode:
             return
 
         points = self._cap_points(points)
-        normals = self._estimate_normals(points)
 
-        axis, center, n_inliers = fit_known_radius_cylinder(
-            points, normals, self.radius, self.tolerance, self.iterations, self._rng)
+        center, n_inliers, extent = fit_cylinder(
+            points, self.axis_prior, self.radius, self.tolerance, self.iterations,
+            self._rng)
 
-        if axis is None or n_inliers < self.min_inliers:
-            rospy.logwarn_throttle(5.0, "No pole detected (inliers=%d)",
-                                   n_inliers if axis is not None else 0)
+        if (center is None or n_inliers < self.min_inliers
+                or extent < self.min_extent):
+            rospy.logwarn_throttle(5.0, "No pole detected (inliers=%d, extent=%.2f m)",
+                                   n_inliers, extent)
             self._publish_marker(action=Marker.DELETE)
             return
 
-        self._publish(msg.header.stamp, axis, center)
+        self._publish(msg.header.stamp, self.axis_prior, center)
 
         if self.cloud_pub is not None:
             self._publish_cloud(msg.header.stamp, points)
@@ -168,23 +172,6 @@ class PoleDetectorNode:
             points = points[idx]
         return points
 
-    def _estimate_normals(self, points):
-        n = points.shape[0]
-        k = min(self.normal_k, n - 1)
-        tree = cKDTree(points)
-        _, idx = tree.query(points, k=k + 1)
-        neighbors = points[idx[:, 1:]]  # drop the point itself
-
-        diffs = neighbors - points[:, None, :]  # (n, k, 3)
-        cov = np.einsum("nki,nkj->nij", diffs, diffs) / k
-        _, eigvecs = np.linalg.eigh(cov)  # (n, 3, 3)
-        normals = eigvecs[:, :, 0]        # smallest eigenvalue = surface normal
-
-        # Orient normals toward the camera origin (outward from the surface).
-        flip = np.sum(normals * (-points), axis=1) < 0
-        normals[flip] *= -1
-        return normals
-
     # -- publishers ---------------------------------------------------------- #
 
     def _publish(self, stamp, axis, center):
@@ -204,6 +191,7 @@ class PoleDetectorNode:
         pose.pose.orientation.z = q[2]
         pose.pose.orientation.w = q[3]
         self.pose_pub.publish(pose)
+        self._publish_alignment(stamp, pos)
 
         marker = Marker()
         marker.header.stamp = stamp
@@ -221,6 +209,18 @@ class PoleDetectorNode:
         marker.color.g = 0.6
         marker.color.b = 0.0
         self.marker_pub.publish(marker)
+
+    def _publish_alignment(self, stamp, pos):
+        # Normalised image-plane bearing of the pole centre + range, for visual
+        # servoing: (x, y) == (0, 0) when the pole is centred in the frame.
+        z = float(pos[2])
+        align = PointStamped()
+        align.header.stamp = stamp
+        align.header.frame_id = self.frame_id
+        align.point.x = float(pos[0]) / z if abs(z) > 1e-6 else 0.0
+        align.point.y = float(pos[1]) / z if abs(z) > 1e-6 else 0.0
+        align.point.z = z
+        self.align_pub.publish(align)
 
     def _publish_marker(self, action=Marker.DELETE):
         marker = Marker()

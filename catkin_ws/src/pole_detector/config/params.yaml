@@ -1,14 +1,15 @@
 # pole_detector parameters. Loaded via roslaunch <rosparam command="load" .../>.
 
 radius: 0.038            # pole radius in meters (76 mm diameter -> 38 mm radius)
-depth_min: 0.5           # near depth crop, meters
+depth_min: 0.3           # near depth crop, meters (low enough for the ~0.5 m landing)
 depth_max: 3.5           # far depth crop, meters
 depth_scale: 0.001       # depth units -> meters (D435i depth is published in mm)
 subsample_stride: 2      # take every Nth pixel along each axis
 max_points: 50000        # cap on point count (random subsample if exceeded)
-normal_k: 20             # k-NN neighborhood size for normal estimation
+axis_prior: [0.0, 1.0, 0.0]  # assumed vertical ("down") in camera frame; level-drone prior
 ransac_iterations: 200   # RANSAC attempts per depth frame
 inlier_tolerance: 0.005  # meters; radial inlier band around the known radius
 min_inliers: 200         # minimum inliers required to accept a cylinder fit
+min_extent: 0.3          # meters; min inlier spread along the axis (rejects flat rings/blobs)
 pole_height: 1.0         # meters; marker visualization height along the axis
 publish_cloud: false     # also republish the filtered point cloud (debug)

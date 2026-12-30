@@ -15,7 +15,7 @@ from pole_geometry import (
     circle_center_candidates,
     radial_distances,
     fit_center_on_inliers,
-    fit_known_radius_cylinder,
+    fit_cylinder,
 )
 
 
@@ -176,41 +176,68 @@ def test_fit_center_on_inliers_recovers_center():
 
 
 # --------------------------------------------------------------------------- #
-# fit_known_radius_cylinder
+# fit_cylinder (fixed axis, known radius)
 # --------------------------------------------------------------------------- #
 
 def test_fit_cylinder_too_few_points():
     rng = np.random.default_rng(0)
-    axis, center, n_inliers = fit_known_radius_cylinder(
-        np.zeros((3, 3)), np.zeros((3, 3)), 0.038, 0.005, 10, rng)
-    assert axis is None and center is None and n_inliers == 0
+    center, n_inliers, extent = fit_cylinder(
+        np.zeros((3, 3)), np.array([0.0, 0.0, 1.0]), 0.038, 0.005, 10, rng)
+    assert center is None and n_inliers == 0 and extent == 0.0
 
 
-@pytest.mark.parametrize("axis", [
-    [0.0, 0.0, 1.0],
-    [1.0, 0.0, 0.0],
-    [0.3, 0.9, 0.2],
-])
-def test_fit_cylinder_recovers_axis_and_center(axis):
-    axis = np.array(axis, dtype=float)
-    axis = axis / np.linalg.norm(axis)
+def test_fit_cylinder_recovers_center():
+    axis = np.array([0.0, 0.0, 1.0])
     radius = 0.038
-    # True center is chosen in the plane perpendicular to the axis, so the
-    # returned "center" (a point on the axis closest to the origin) equals it.
     e1, e2 = perp_basis(axis)
-    true_center = 0.5 * e1 - 0.3 * e2
-    points, normals = make_cylinder(axis, true_center, radius, n=2000,
-                                    noise=0.001, seed=3)
+    true_center = 0.4 * e1 - 0.15 * e2
+    points, _ = make_cylinder(axis, true_center, radius, n=2000,
+                              noise=0.001, seed=7)
 
-    fit_axis, fit_center, n_inliers = fit_known_radius_cylinder(
-        points, normals, radius, tolerance=0.005, iterations=500,
+    center, n_inliers, extent = fit_cylinder(
+        points, axis, radius, tolerance=0.005, iterations=500,
         rng=np.random.default_rng(0))
 
-    assert fit_axis is not None
-    assert np.isclose(np.linalg.norm(fit_axis), 1.0, atol=1e-9)
-    # Axis recovered up to sign.
-    assert np.isclose(abs(np.dot(fit_axis, axis)), 1.0, atol=1e-3)
-    # Center recovered within a few mm.
-    assert np.linalg.norm(fit_center - true_center) < 0.005
-    # Almost all points are inliers of the known radius.
+    assert center is not None
+    assert np.linalg.norm(center - true_center) < 0.005
     assert n_inliers > 0.9 * points.shape[0]
+    # make_cylinder default height=2.0 -> inliers span ~2 m along the axis.
+    assert extent > 1.5
+
+
+def test_fit_cylinder_with_background_clutter():
+    axis = np.array([0.0, 0.0, 1.0])
+    radius = 0.038
+    e1, e2 = perp_basis(axis)
+    true_center = 0.3 * e1 + 0.2 * e2
+    pole, _ = make_cylinder(axis, true_center, radius, n=1500,
+                            noise=0.001, seed=5)
+    rng = np.random.default_rng(11)
+    clutter = rng.uniform(-1.0, 1.0, (1500, 3))
+    points = np.vstack([pole, clutter])
+
+    center, n_inliers, extent = fit_cylinder(
+        points, axis, radius, tolerance=0.005, iterations=1000,
+        rng=np.random.default_rng(0))
+
+    assert center is not None
+    assert np.linalg.norm(center - true_center) < 0.005
+    assert n_inliers > 0.8 * pole.shape[0]
+
+
+def test_fit_cylinder_rejects_flat_ring():
+    # Points on a circle at a single height fit the radius but have ~zero
+    # vertical extent, so the extent gate must reject them.
+    axis = np.array([0.0, 0.0, 1.0])
+    radius = 0.038
+    rng = np.random.default_rng(3)
+    theta = rng.uniform(0.0, 2.0 * np.pi, 500)
+    points = np.stack([radius * np.cos(theta), radius * np.sin(theta),
+                       np.zeros(500)], axis=-1)
+
+    center, n_inliers, extent = fit_cylinder(
+        points, axis, radius, tolerance=0.005, iterations=200,
+        rng=np.random.default_rng(0))
+
+    assert n_inliers > 400      # it does fit the circle...
+    assert extent < 0.02        # ...but the extent gate rejects it
